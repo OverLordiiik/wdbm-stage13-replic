@@ -141,6 +141,7 @@ pub fn apply_settings_strings(
     s.set_open_data(c.t("settings.about.open_data").into());
     s.set_egg(c.t("settings.egg").into());
     s.set_legal_open(c.t("about.legal").into());
+    s.set_licenses_open(c.t("about.licenses").into());
 
     window.set_theme_options(string_model(options.themes));
     window.set_card_size_options(string_model(options.card_sizes));
@@ -329,4 +330,29 @@ pub fn apply_agreement_strings(window: &AgreementWindow, c: &Catalog, read_only:
     window.set_decline_text(c.t("legal.decline").into());
     window.set_close_text(c.t("legal.close").into());
     window.set_read_only(read_only);
+}
+
+/// Окно «только чтение» с произвольным заголовком и текстом (список
+/// лицензий библиотек).
+pub fn apply_text_window(window: &AgreementWindow, heading: &str, body: &str, close: &str) {
+    window.set_heading(heading.into());
+    window.set_body(body.into());
+    window.set_close_text(close.into());
+    window.set_read_only(true);
+}
+
+/// Список лицензий библиотек, собранный при сборке программы
+/// (`build_licenses.rs`).
+const THIRD_PARTY: &str = include_str!(concat!(env!("OUT_DIR"), "/third_party_licenses.txt"));
+
+/// Полный текст окна «Лицензии библиотек».
+pub fn licenses_body(c: &Catalog) -> String {
+    [
+        c.t("licenses.own"),
+        c.t("licenses.slint"),
+        c.t("licenses.intro"),
+        THIRD_PARTY.to_string(),
+        c.t("licenses.note"),
+    ]
+    .join("\n\n")
 }

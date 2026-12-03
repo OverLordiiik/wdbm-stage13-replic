@@ -640,6 +640,7 @@ export global SettingsStrings {
     in property <string> about-data;
     in property <string> open-data;
     in property <string> legal-open;
+    in property <string> licenses-open;
     in property <string> egg;
 }
 
@@ -725,6 +726,7 @@ export component SettingsWindow inherits Window {
     callback save-clicked();
     callback open-data-clicked();
     callback legal-clicked();
+    callback licenses-clicked();
     callback update-action(int);
     // Диагностика: 1 — обновить, 2 — сохранить отчёт.
     callback diagnostics-action(int);
@@ -1230,6 +1232,12 @@ export component SettingsWindow inherits Window {
                             text: SettingsStrings.legal-open;
                             clicked => {
                                 root.legal-clicked();
+                            }
+                        }
+                        Button {
+                            text: SettingsStrings.licenses-open;
+                            clicked => {
+                                root.licenses-clicked();
                             }
                         }
                     }

@@ -1,6 +1,8 @@
 //! Сборка: компиляция интерфейса Slint и встраивание иконки и сведений о
 //! версии в EXE (ресурсы Windows).
 
+mod build_licenses;
+
 fn main() {
     let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
     slint_build::compile_with_config("ui/app.slint", config)
@@ -9,6 +11,14 @@ fn main() {
     println!("cargo:rerun-if-changed=../../assets/icon.ico");
     println!("cargo:rerun-if-changed=../../assets/icon.png");
     println!("cargo:rerun-if-changed=../../locales");
+    println!("cargo:rerun-if-changed=../../Cargo.lock");
+    println!("cargo:rerun-if-changed=build_licenses.rs");
+
+    // Список лицензий библиотек для окна «О программе».
+    let text = build_licenses::generate(std::path::Path::new("../../Cargo.lock"));
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+    std::fs::write(out.join("third_party_licenses.txt"), text)
+        .expect("не удалось записать список лицензий");
 
     embed_windows_resources();
 }

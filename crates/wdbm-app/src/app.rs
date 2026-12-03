@@ -375,6 +375,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let _update_timer = update_flow::wire(&window, &settings_window, &state, &tray);
     diagnostics_flow::wire(&settings_window, &state);
     legal_flow::wire(&settings_window, &state);
+    legal_flow::wire_licenses(&settings_window, &state);
 
     // Уведомления о подключении и отключении устройств: поиск сразу, а не
     // при следующем плановом проходе.

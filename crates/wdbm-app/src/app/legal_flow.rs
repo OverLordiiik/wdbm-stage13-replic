@@ -59,11 +59,11 @@ thread_local! {
     static READER: RefCell<Option<AgreementWindow>> = const { RefCell::new(None) };
 }
 
-/// Открывает текст соглашения для чтения (из «О программе»).
-pub(super) fn show_read_only(c: &Catalog, dark: bool) -> Result<(), String> {
+/// Открывает окно «только чтение» с заданным текстом.
+fn show_text(dark: bool, fill: impl FnOnce(&AgreementWindow)) -> Result<(), String> {
     let w = AgreementWindow::new().map_err(|e| e.to_string())?;
     ui::apply_agreement_theme(&w, dark, system::icon_font());
-    ui::apply_agreement_strings(&w, c, true);
+    fill(&w);
     {
         let weak = w.as_weak();
         w.on_closed(move || {
@@ -77,6 +77,23 @@ pub(super) fn show_read_only(c: &Catalog, dark: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Открывает текст соглашения для чтения (из «О программе»).
+pub(super) fn show_read_only(c: &Catalog, dark: bool) -> Result<(), String> {
+    show_text(dark, |w| ui::apply_agreement_strings(w, c, true))
+}
+
+/// Открывает список лицензий библиотек (из «О программе»).
+pub(super) fn show_licenses(c: &Catalog, dark: bool) -> Result<(), String> {
+    show_text(dark, |w| {
+        ui::apply_text_window(
+            w,
+            &c.t("licenses.title"),
+            &ui::licenses_body(c),
+            &c.t("legal.close"),
+        )
+    })
+}
+
 /// Подключает кнопку «Пользовательское соглашение» в «О программе».
 pub(super) fn wire(settings_window: &SettingsWindow, state: &super::Shared) {
     let state = Rc::clone(state);
@@ -84,6 +101,17 @@ pub(super) fn wire(settings_window: &SettingsWindow, state: &super::Shared) {
         let st = state.borrow();
         if let Err(e) = show_read_only(&st.catalog, is_dark(&st.settings)) {
             wdbm_core::log_warn!("не удалось показать соглашение: {e}");
+        }
+    });
+}
+
+/// Подключает кнопку «Лицензии библиотек» в «О программе».
+pub(super) fn wire_licenses(settings_window: &SettingsWindow, state: &super::Shared) {
+    let state = Rc::clone(state);
+    settings_window.on_licenses_clicked(move || {
+        let st = state.borrow();
+        if let Err(e) = show_licenses(&st.catalog, is_dark(&st.settings)) {
+            wdbm_core::log_warn!("не удалось показать лицензии: {e}");
         }
     });
 }
