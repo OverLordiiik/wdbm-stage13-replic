@@ -735,10 +735,12 @@ export component SettingsWindow inherits Window {
 
     title: SettingsStrings.title;
     icon: @image-url("../../../assets/icon.png");
-    min-width: 460px;
+    // Ширина с запасом: семь вкладок должны помещаться на любом языке и при
+    // любом масштабе Windows (размеры логические, масштаб применяется сам).
+    min-width: 860px;
     min-height: 520px;
-    preferred-width: 520px;
-    preferred-height: 600px;
+    preferred-width: 900px;
+    preferred-height: 620px;
     background: Tokens.window-bg;
 
     VerticalLayout {

@@ -20,7 +20,7 @@
 ; Совпадает с AUMID в crates/wdbm-app/src/platform/toast.rs.
 #define AppUserModelId "WDBM.WirelessDeviceBatteryMonitor"
 #ifndef AppVersion
-  #define AppVersion "0.13.0"
+  #define AppVersion "0.13.1"
 #endif
 
 [Setup]

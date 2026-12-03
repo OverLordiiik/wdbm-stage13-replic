@@ -5699,7 +5699,7 @@ dependencies = [
 
 [[package]]
 name = "wdbm-app"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "raw-window-handle",
  "slint",
@@ -5716,7 +5716,7 @@ dependencies = [
 
 [[package]]
 name = "wdbm-config"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5725,21 +5725,21 @@ dependencies = [
 
 [[package]]
 name = "wdbm-core"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "wdbm-protocols"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "wdbm-core",
 ]
 
 [[package]]
 name = "wdbm-sign"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -5748,7 +5748,7 @@ dependencies = [
 
 [[package]]
 name = "wdbm-updater"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "ed25519-dalek",
  "sha2",
