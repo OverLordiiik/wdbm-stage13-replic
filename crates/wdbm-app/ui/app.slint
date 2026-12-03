@@ -1,0 +1,1403 @@
+// Главное окно Wireless Device Battery Monitor.
+//
+// Все тексты приходят из Rust (глобальный объект Strings), который берёт их
+// из locales/*.lang. Цвета — в глобальном объекте Tokens (светлая и тёмная
+// палитры в духе Windows 11). Значки — символы шрифта Segoe Fluent Icons /
+// Segoe MDL2 Assets, их коды тоже передаются из Rust.
+
+import { ListView, ScrollView, LineEdit, Button, CheckBox, ComboBox, Slider, TabWidget, ProgressIndicator } from "std-widgets.slint";
+
+export struct DeviceCard {
+    id: string,
+    name: string,
+    subtitle: string,
+    icon: string,
+    level: int,
+    level-known: bool,
+    level-text: string,
+    state-text: string,
+    // 0 подключено, 1 отключено, 2 сон, 3 зарядка, 4 заряжено,
+    // 5 заряд неизвестен, 6 ошибка чтения (см. view.rs).
+    state-code: int,
+    updated-text: string,
+    stale: bool,
+    // Переключатель уведомлений показывается, только если у устройства
+    // есть или может быть процент заряда.
+    notify-available: bool,
+    notify-on: bool,
+}
+
+export global Tokens {
+    in property <bool> dark: false;
+    in property <string> icon-font: "Segoe MDL2 Assets";
+    // Размер карточек: 0 — компактные, 1 — обычные, 2 — крупные.
+    in property <int> card-size: 1;
+    out property <length> card-padding: card-size == 0 ? 10px : card-size == 2 ? 18px : 14px;
+    out property <length> card-icon: card-size == 0 ? 32px : card-size == 2 ? 48px : 40px;
+    out property <length> card-name-font: card-size == 0 ? 13px : card-size == 2 ? 17px : 15px;
+    out property <length> card-level-font: card-size == 0 ? 18px : card-size == 2 ? 26px : 22px;
+    // Скругления: карточки и окна — крупнее, элементы управления — мельче.
+    out property <length> radius-card: 12px;
+    out property <length> radius-control: 8px;
+    out property <color> window-bg: dark ? #1b1d21 : #eef1f5;
+    out property <color> card-bg: dark ? #262a30 : #ffffff;
+    out property <color> card-border: dark ? #353b44 : #dde2e9;
+    out property <color> icon-bg: dark ? #343a43 : #e9eef5;
+    out property <color> pressed-bg: dark ? #444c57 : #d9e0ea;
+    out property <color> text-primary: dark ? #ffffff : #1a1d23;
+    out property <color> text-secondary: dark ? #c3c9d2 : #596271;
+    out property <color> track: dark ? #3b424c : #dfe5ed;
+    out property <color> accent: dark ? #4cc2ff : #0067c0;
+    out property <color> ok: dark ? #6ccb5f : #0f7b0f;
+    out property <color> warn: dark ? #fce100 : #9d5d00;
+    out property <color> danger: dark ? #ff99a4 : #c42b1c;
+    out property <color> muted: dark ? #8d95a1 : #7d8693;
+    out property <color> notice-bg: dark ? #3f3418 : #fff4ce;
+    out property <color> scrim: dark ? #000000a0 : #00000066;
+}
+
+export global Strings {
+    in property <string> app-title;
+    in property <string> version;
+    in property <string> devices-header;
+    in property <string> empty-title;
+    in property <string> empty-hint;
+    in property <string> empty-icon;
+    in property <string> monitor-status;
+    in property <string> notice;
+    in property <string> rename-label;
+    in property <string> remove-label;
+    in property <string> rename-icon;
+    in property <string> remove-icon;
+    in property <string> notify-on-icon;
+    in property <string> notify-off-icon;
+    in property <string> notify-on-label;
+    in property <string> notify-off-label;
+    in property <string> refresh-label;
+    in property <string> refresh-icon;
+    in property <string> settings-label;
+    in property <string> settings-icon;
+    in property <string> dialog-cancel;
+    in property <string> dialog-save;
+    in property <string> dialog-remove;
+}
+
+component StatusDot inherits Rectangle {
+    in property <color> dot-color;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: dot-color;
+}
+
+component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    callback clicked();
+
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: touch.pressed ? Tokens.pressed-bg : touch.has-hover ? Tokens.icon-bg : transparent;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: label;
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.glyph;
+        font-family: Tokens.icon-font;
+        font-size: 13px;
+        color: Tokens.text-secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component BatteryBar inherits Rectangle {
+    in property <int> level;
+    in property <bool> known;
+    in property <color> fill-color;
+    height: 8px;
+    border-radius: 4px;
+    background: Tokens.track;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        height: parent.height;
+        width: root.known ? parent.width * max(0, min(100, root.level)) / 100 : 0px;
+        border-radius: parent.border-radius;
+        background: root.fill-color;
+        animate width { duration: 250ms; easing: ease-out; }
+    }
+}
+
+component DeviceCardView inherits Rectangle {
+    in property <DeviceCard> card;
+    callback rename-clicked();
+    callback remove-clicked();
+    callback notify-clicked();
+
+    property <color> level-color: !card.level-known ? Tokens.muted
+        : card.stale ? Tokens.muted
+        : card.state-code == 3 ? Tokens.accent
+        : card.level <= 20 ? Tokens.danger
+        : card.level <= 40 ? Tokens.warn
+        : Tokens.ok;
+    property <color> state-color: card.state-code == 6 ? Tokens.danger
+        : card.state-code == 0 || card.state-code == 4 ? Tokens.ok
+        : card.state-code == 3 ? Tokens.accent
+        : Tokens.muted;
+
+    background: Tokens.card-bg;
+    border-radius: Tokens.radius-card;
+    border-width: 1px;
+    border-color: card.state-code == 6 ? Tokens.danger : Tokens.card-border;
+    clip: true;
+    animate border-color { duration: 200ms; }
+
+    // Цветная полоса слева: цвет повторяет уровень заряда (серая, если
+    // уровень неизвестен или устарел).
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 4px;
+        height: parent.height;
+        background: root.level-color;
+        animate background { duration: 250ms; }
+    }
+
+    HorizontalLayout {
+        padding: Tokens.card-padding;
+        padding-left: Tokens.card-padding + 6px;
+        padding-right: 8px;
+        spacing: 14px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: Tokens.card-icon;
+                height: Tokens.card-icon;
+                border-radius: 12px;
+                background: Tokens.icon-bg;
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: card.icon;
+                    font-family: Tokens.icon-font;
+                    font-size: 18px;
+                    color: Tokens.text-primary;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: card.name;
+                font-size: Tokens.card-name-font;
+                font-weight: 600;
+                color: Tokens.text-primary;
+                overflow: elide;
+            }
+            Text {
+                text: card.subtitle;
+                font-size: 12px;
+                color: Tokens.text-secondary;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    background: root.state-color.with-alpha(0.14);
+                    border-radius: 10px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 2px;
+                        padding-bottom: 2px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            StatusDot { dot-color: root.state-color; }
+                        }
+                        Text {
+                            text: card.state-text;
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: root.state-color;
+                        }
+                    }
+                }
+            }
+            if Tokens.card-size != 0: Text {
+                text: card.updated-text;
+                font-size: 11px;
+                color: Tokens.text-secondary;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            width: 80px;
+            Text {
+                text: card.level-text;
+                font-size: Tokens.card-level-font;
+                font-weight: 700;
+                color: root.level-color;
+                horizontal-alignment: right;
+            }
+            BatteryBar {
+                level: card.level;
+                known: card.level-known;
+                fill-color: root.level-color;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            if card.notify-available: IconButton {
+                glyph: card.notify-on ? Strings.notify-on-icon : Strings.notify-off-icon;
+                label: card.notify-on ? Strings.notify-on-label : Strings.notify-off-label;
+                clicked => {
+                    root.notify-clicked();
+                }
+            }
+            IconButton {
+                glyph: Strings.rename-icon;
+                label: Strings.rename-label;
+                clicked => {
+                    root.rename-clicked();
+                }
+            }
+            IconButton {
+                glyph: Strings.remove-icon;
+                label: Strings.remove-label;
+                clicked => {
+                    root.remove-clicked();
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    in property <[DeviceCard]> devices;
+    in property <bool> monitoring-active;
+    // Есть источники данных: кнопка «Обновить» показывается только тогда,
+    // когда ей есть что делать.
+    in property <bool> can-refresh;
+
+    // Диалог: 0 — закрыт, 1 — переименование, 2 — удаление.
+    in-out property <int> dialog-mode: 0;
+    in-out property <string> dialog-id;
+    in-out property <string> dialog-title;
+    in-out property <string> dialog-text;
+    in-out property <string> dialog-input;
+
+    callback rename-requested(string);
+    callback remove-requested(string);
+    callback notify-toggled(string);
+    // Выбор порога уведомлений в меню трея (0 — выключены, 10/20/30).
+    callback threshold-selected(int);
+    callback dialog-accepted(int, string, string);
+    callback refresh-clicked();
+    callback settings-clicked();
+
+    title: Strings.app-title;
+    icon: @image-url("../../../assets/icon.png");
+    min-width: 380px;
+    min-height: 440px;
+    preferred-width: 460px;
+    preferred-height: 620px;
+    background: Tokens.window-bg;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 12px;
+                background: Tokens.card-bg;
+                border-width: 1px;
+                border-color: Tokens.card-border;
+                Image {
+                    source: @image-url("../../../assets/icon.png");
+                    width: 30px;
+                    height: 30px;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: Strings.app-title;
+                    font-size: 17px;
+                    font-weight: 600;
+                    color: Tokens.text-primary;
+                    overflow: elide;
+                }
+                Text {
+                    text: Strings.version;
+                    font-size: 12px;
+                    color: Tokens.text-secondary;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                background: Tokens.card-bg;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: Tokens.card-border;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 12px;
+                    padding-top: 5px;
+                    padding-bottom: 5px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        StatusDot { dot-color: root.monitoring-active ? Tokens.ok : Tokens.muted; }
+                    }
+                    Text {
+                        text: Strings.monitor-status;
+                        font-size: 12px;
+                        color: Tokens.text-secondary;
+                    }
+                }
+            }
+        }
+
+        if Strings.notice != "": Rectangle {
+            background: Tokens.notice-bg;
+            border-radius: Tokens.radius-control;
+            HorizontalLayout {
+                padding: 10px;
+                Text {
+                    text: Strings.notice;
+                    wrap: word-wrap;
+                    font-size: 12px;
+                    color: Tokens.text-primary;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: Strings.devices-header;
+                font-size: 14px;
+                font-weight: 600;
+                color: Tokens.text-primary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if root.can-refresh: IconButton {
+                glyph: Strings.refresh-icon;
+                label: Strings.refresh-label;
+                clicked => {
+                    root.refresh-clicked();
+                }
+            }
+            IconButton {
+                glyph: Strings.settings-icon;
+                label: Strings.settings-label;
+                clicked => {
+                    root.settings-clicked();
+                }
+            }
+        }
+
+        if root.devices.length == 0: Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                padding: 24px;
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 76px;
+                        height: 76px;
+                        border-radius: 38px;
+                        background: Tokens.icon-bg;
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: Strings.empty-icon;
+                            font-family: Tokens.icon-font;
+                            font-size: 32px;
+                            color: Tokens.muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Text {
+                    text: Strings.empty-title;
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: Tokens.text-primary;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: Strings.empty-hint;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    color: Tokens.text-secondary;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        if root.devices.length > 0: ListView {
+            vertical-stretch: 1;
+            for device in root.devices: VerticalLayout {
+                padding-bottom: 8px;
+                DeviceCardView {
+                    card: device;
+                    rename-clicked => {
+                        root.rename-requested(device.id);
+                    }
+                    remove-clicked => {
+                        root.remove-requested(device.id);
+                    }
+                    notify-clicked => {
+                        root.notify-toggled(device.id);
+                    }
+                }
+            }
+        }
+    }
+
+    // Модальный диалог поверх окна.
+    if root.dialog-mode != 0: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: Tokens.scrim;
+
+        // Перехватывает щелчки, чтобы не нажимались элементы под диалогом.
+        TouchArea { }
+
+        Rectangle {
+            width: min(root.width - 40px, 380px);
+            height: dialog-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Tokens.card-bg;
+            border-radius: Tokens.radius-card;
+            border-width: 1px;
+            border-color: Tokens.card-border;
+
+            dialog-layout := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                Text {
+                    text: root.dialog-title;
+                    font-size: 16px;
+                    font-weight: 600;
+                    color: Tokens.text-primary;
+                    wrap: word-wrap;
+                }
+
+                if root.dialog-text != "": Text {
+                    text: root.dialog-text;
+                    font-size: 12px;
+                    color: Tokens.text-secondary;
+                    wrap: word-wrap;
+                }
+
+                if root.dialog-mode == 1: LineEdit {
+                    text <=> root.dialog-input;
+                    accepted => {
+                        root.dialog-accepted(root.dialog-mode, root.dialog-id, root.dialog-input);
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button {
+                        text: Strings.dialog-cancel;
+                        clicked => {
+                            root.dialog-mode = 0;
+                        }
+                    }
+                    Button {
+                        text: root.dialog-mode == 2 ? Strings.dialog-remove : Strings.dialog-save;
+                        primary: true;
+                        clicked => {
+                            root.dialog-accepted(root.dialog-mode, root.dialog-id, root.dialog-input);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Окно настроек
+// ---------------------------------------------------------------------------
+//
+// Изменение любой настройки вызывает changed(ключ, значение); ключи
+// совпадают с константами settings_ui::key в Rust. Логические значения —
+// 0 / 1, выпадающие списки — индекс варианта. Применение — сразу.
+
+export struct PriorityRow {
+    id: string,
+    name: string,
+    can-up: bool,
+    can-down: bool,
+}
+
+export struct DiagRow {
+    // 0 раздел, 1 устройство, 2 подробности, 3 проблема.
+    kind: int,
+    text: string,
+}
+
+export global SettingsStrings {
+    in property <string> title;
+    in property <string> tab-general;
+    in property <string> tab-appearance;
+    in property <string> tab-monitoring;
+    in property <string> tab-language;
+    in property <string> tab-about;
+    in property <string> tab-updates;
+    in property <string> tab-diagnostics;
+    in property <string> diag-hint;
+    in property <string> diag-refresh;
+    in property <string> diag-export;
+    in property <string> diag-format;
+    in property <string> diag-hide;
+    in property <string> diag-hide-off;
+    in property <string> update-auto;
+    in property <string> update-privacy;
+    in property <string> update-current;
+    in property <string> update-notes;
+    in property <string> update-check;
+    in property <string> update-download;
+    in property <string> update-resume;
+    in property <string> update-cancel;
+    in property <string> update-install;
+    in property <string> update-skip;
+    in property <string> update-discard;
+    in property <string> autostart;
+    in property <string> start-minimized;
+    in property <string> minimize-to-tray;
+    in property <string> auto-discovery;
+    in property <string> auto-save;
+    in property <string> save;
+    in property <string> unsaved;
+    in property <string> theme;
+    in property <string> opacity-label;
+    in property <string> cards;
+    in property <string> tray-style;
+    in property <string> interval;
+    in property <string> interval-hint;
+    in property <string> threshold;
+    in property <string> categories;
+    in property <string> cat-bluetooth;
+    in property <string> cat-usb;
+    in property <string> cat-receivers;
+    in property <string> priority;
+    in property <string> priority-hint;
+    in property <string> priority-empty;
+    in property <string> move-up;
+    in property <string> move-down;
+    in property <string> up-icon;
+    in property <string> down-icon;
+    in property <string> language;
+    in property <string> language-hint;
+    in property <string> about-name;
+    in property <string> about-version;
+    in property <string> about-license;
+    in property <string> about-data;
+    in property <string> open-data;
+    in property <string> legal-open;
+    in property <string> egg;
+}
+
+component SectionTitle inherits Text {
+    font-size: 14px;
+    font-weight: 600;
+    color: Tokens.text-primary;
+}
+
+component Hint inherits Text {
+    font-size: 12px;
+    color: Tokens.text-secondary;
+    wrap: word-wrap;
+}
+
+component FieldLabel inherits Text {
+    font-size: 13px;
+    color: Tokens.text-primary;
+    vertical-alignment: center;
+}
+
+export component SettingsWindow inherits Window {
+    // Общие
+    in-out property <bool> autostart;
+    // Пояснение под переключателем автозапуска (пусто — не показывается).
+    in property <string> autostart-note;
+    in-out property <bool> start-minimized;
+    in-out property <bool> minimize-to-tray;
+    in-out property <bool> auto-discovery;
+    in-out property <bool> auto-save;
+    in property <bool> unsaved;
+    // Внешний вид
+    in-out property <int> theme;
+    in-out property <float> window-opacity: 100;
+    in-out property <int> card-size;
+    in-out property <int> tray-style;
+    in property <[string]> theme-options;
+    in property <[string]> card-size-options;
+    in property <[string]> tray-style-options;
+    // Мониторинг
+    in-out property <int> interval;
+    in-out property <int> threshold;
+    in-out property <bool> cat-bluetooth;
+    in-out property <bool> cat-usb;
+    in-out property <bool> cat-receivers;
+    in-out property <int> tray-priority;
+    in property <bool> custom-order;
+    in property <[PriorityRow]> priority-rows;
+    in property <[string]> interval-options;
+    in property <[string]> threshold-options;
+    in property <[string]> priority-options;
+    // Язык
+    in-out property <int> language;
+    in property <[string]> language-options;
+    // О программе
+    in property <string> data-path;
+    in property <string> legal-accepted-text;
+    // Диагностика
+    in property <[DiagRow]> diag-rows;
+    in property <string> diag-status;
+    in property <bool> diag-busy;
+    // 0 — TXT, 1 — JSON.
+    in-out property <int> diag-format: 0;
+    in-out property <bool> diag-hide: true;
+    // Обновления (коды состояний и кнопок — updates.rs)
+    in-out property <bool> update-check;
+    in property <bool> updates-configured;
+    in property <int> update-phase;
+    in property <bool> update-has-release;
+    in property <string> update-status;
+    in property <string> update-last-check;
+    in property <string> update-new;
+    in property <string> update-info;
+    in property <string> update-notes;
+    in property <float> update-progress;
+    in property <string> update-progress-text;
+    in property <bool> update-cancelling;
+    // Открытая вкладка (4 — «Обновления», 5 — «Диагностика»).
+    in-out property <int> current-tab;
+
+    callback setting-changed(int, int);
+    callback move-device(string, bool);
+    callback save-clicked();
+    callback open-data-clicked();
+    callback legal-clicked();
+    callback update-action(int);
+    // Диагностика: 1 — обновить, 2 — сохранить отчёт.
+    callback diagnostics-action(int);
+
+    // Пасхалка: пять щелчков по значку на вкладке «О программе».
+    property <int> egg-clicks: 0;
+    property <bool> egg-visible: false;
+
+    title: SettingsStrings.title;
+    icon: @image-url("../../../assets/icon.png");
+    min-width: 460px;
+    min-height: 520px;
+    preferred-width: 520px;
+    preferred-height: 600px;
+    background: Tokens.window-bg;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        TabWidget {
+            vertical-stretch: 1;
+            current-index <=> root.current-tab;
+
+            Tab {
+                title: SettingsStrings.tab-general;
+                VerticalLayout {
+                    alignment: start;
+                    padding: 16px;
+                    spacing: 12px;
+                    CheckBox {
+                        text: SettingsStrings.autostart;
+                        checked <=> root.autostart;
+                        toggled => {
+                            root.setting-changed(5, self.checked ? 1 : 0);
+                        }
+                    }
+                    if root.autostart-note != "": Hint {
+                        text: root.autostart-note;
+                    }
+                    CheckBox {
+                        text: SettingsStrings.start-minimized;
+                        checked <=> root.start-minimized;
+                        toggled => {
+                            root.setting-changed(1, self.checked ? 1 : 0);
+                        }
+                    }
+                    CheckBox {
+                        text: SettingsStrings.minimize-to-tray;
+                        checked <=> root.minimize-to-tray;
+                        toggled => {
+                            root.setting-changed(2, self.checked ? 1 : 0);
+                        }
+                    }
+                    CheckBox {
+                        text: SettingsStrings.auto-discovery;
+                        checked <=> root.auto-discovery;
+                        toggled => {
+                            root.setting-changed(3, self.checked ? 1 : 0);
+                        }
+                    }
+                    CheckBox {
+                        text: SettingsStrings.auto-save;
+                        checked <=> root.auto-save;
+                        toggled => {
+                            root.setting-changed(4, self.checked ? 1 : 0);
+                        }
+                    }
+                    if root.unsaved: HorizontalLayout {
+                        spacing: 10px;
+                        Hint {
+                            text: SettingsStrings.unsaved;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            text: SettingsStrings.save;
+                            primary: true;
+                            clicked => {
+                                root.save-clicked();
+                            }
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: SettingsStrings.tab-appearance;
+                VerticalLayout {
+                    alignment: start;
+                    padding: 16px;
+                    spacing: 12px;
+                    GridLayout {
+                        spacing: 10px;
+                        Row {
+                            FieldLabel { text: SettingsStrings.theme; }
+                            ComboBox {
+                                model: root.theme-options;
+                                current-index <=> root.theme;
+                                selected => {
+                                    root.setting-changed(10, self.current-index);
+                                }
+                            }
+                        }
+                        Row {
+                            FieldLabel { text: SettingsStrings.opacity-label; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Slider {
+                                    minimum: 60;
+                                    maximum: 100;
+                                    value <=> root.window-opacity;
+                                    changed(v) => {
+                                        root.setting-changed(11, round(v));
+                                    }
+                                }
+                                Text {
+                                    text: "\{round(root.window-opacity)}%";
+                                    width: 40px;
+                                    font-size: 13px;
+                                    color: Tokens.text-secondary;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                        }
+                        Row {
+                            FieldLabel { text: SettingsStrings.cards; }
+                            ComboBox {
+                                model: root.card-size-options;
+                                current-index <=> root.card-size;
+                                selected => {
+                                    root.setting-changed(12, self.current-index);
+                                }
+                            }
+                        }
+                        Row {
+                            FieldLabel { text: SettingsStrings.tray-style; }
+                            ComboBox {
+                                model: root.tray-style-options;
+                                current-index <=> root.tray-style;
+                                selected => {
+                                    root.setting-changed(13, self.current-index);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: SettingsStrings.tab-monitoring;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    GridLayout {
+                        spacing: 10px;
+                        Row {
+                            FieldLabel { text: SettingsStrings.interval; }
+                            ComboBox {
+                                model: root.interval-options;
+                                current-index <=> root.interval;
+                                selected => {
+                                    root.setting-changed(20, self.current-index);
+                                }
+                            }
+                        }
+                        Row {
+                            FieldLabel { text: SettingsStrings.threshold; }
+                            ComboBox {
+                                model: root.threshold-options;
+                                current-index <=> root.threshold;
+                                selected => {
+                                    root.setting-changed(21, self.current-index);
+                                }
+                            }
+                        }
+                    }
+                    Hint { text: SettingsStrings.interval-hint; }
+
+                    SectionTitle { text: SettingsStrings.categories; }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        alignment: start;
+                        CheckBox {
+                            text: SettingsStrings.cat-bluetooth;
+                            checked <=> root.cat-bluetooth;
+                            toggled => {
+                                root.setting-changed(22, self.checked ? 1 : 0);
+                            }
+                        }
+                        CheckBox {
+                            text: SettingsStrings.cat-usb;
+                            checked <=> root.cat-usb;
+                            toggled => {
+                                root.setting-changed(23, self.checked ? 1 : 0);
+                            }
+                        }
+                        CheckBox {
+                            text: SettingsStrings.cat-receivers;
+                            checked <=> root.cat-receivers;
+                            toggled => {
+                                root.setting-changed(24, self.checked ? 1 : 0);
+                            }
+                        }
+                    }
+
+                    SectionTitle { text: SettingsStrings.priority; }
+                    ComboBox {
+                        model: root.priority-options;
+                        current-index <=> root.tray-priority;
+                        selected => {
+                            root.setting-changed(25, self.current-index);
+                        }
+                    }
+                    if root.custom-order: Hint { text: SettingsStrings.priority-hint; }
+                    if root.custom-order && root.priority-rows.length == 0: Hint {
+                        text: SettingsStrings.priority-empty;
+                    }
+                    if root.custom-order && root.priority-rows.length > 0: ListView {
+                        vertical-stretch: 1;
+                        min-height: 120px;
+                        for row in root.priority-rows: Rectangle {
+                            height: 40px;
+                            background: Tokens.card-bg;
+                            border-color: Tokens.card-border;
+                            border-width: 1px;
+                            border-radius: Tokens.radius-control;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 6px;
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                spacing: 4px;
+                                FieldLabel {
+                                    text: row.name;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                if row.can-up: IconButton {
+                                    glyph: SettingsStrings.up-icon;
+                                    label: SettingsStrings.move-up;
+                                    clicked => {
+                                        root.move-device(row.id, true);
+                                    }
+                                }
+                                if row.can-down: IconButton {
+                                    glyph: SettingsStrings.down-icon;
+                                    label: SettingsStrings.move-down;
+                                    clicked => {
+                                        root.move-device(row.id, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !root.custom-order: Rectangle { vertical-stretch: 1; }
+                }
+            }
+
+            Tab {
+                title: SettingsStrings.tab-language;
+                VerticalLayout {
+                    alignment: start;
+                    padding: 16px;
+                    spacing: 12px;
+                    GridLayout {
+                        spacing: 10px;
+                        Row {
+                            FieldLabel { text: SettingsStrings.language; }
+                            ComboBox {
+                                model: root.language-options;
+                                current-index <=> root.language;
+                                selected => {
+                                    root.setting-changed(30, self.current-index);
+                                }
+                            }
+                        }
+                    }
+                    Hint { text: SettingsStrings.language-hint; }
+                }
+            }
+
+            Tab {
+                title: SettingsStrings.tab-updates;
+                VerticalLayout {
+                    alignment: start;
+                    padding: 16px;
+                    spacing: 10px;
+                    CheckBox {
+                        text: SettingsStrings.update-auto;
+                        enabled: root.updates-configured;
+                        checked <=> root.update-check;
+                        toggled => {
+                            root.setting-changed(40, self.checked ? 1 : 0);
+                        }
+                    }
+                    Hint { text: SettingsStrings.update-privacy; }
+                    Text {
+                        text: SettingsStrings.update-current;
+                        font-size: 13px;
+                        color: Tokens.text-primary;
+                    }
+                    Hint { text: root.update-last-check; }
+                    if root.update-has-release: VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: root.update-new;
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: Tokens.text-primary;
+                        }
+                        Hint { text: root.update-info; }
+                        if root.update-notes != "": Hint {
+                            text: SettingsStrings.update-notes + ": " + root.update-notes;
+                        }
+                    }
+                    if root.update-phase == 4 || root.update-phase == 5: VerticalLayout {
+                        spacing: 4px;
+                        ProgressIndicator {
+                            height: 6px;
+                            progress: root.update-progress;
+                        }
+                        Hint { text: root.update-progress-text; }
+                    }
+                    if root.update-status != "": Text {
+                        text: root.update-status;
+                        font-size: 12px;
+                        color: Tokens.text-primary;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        // Проверить: нет найденной версии и нет операции.
+                        if root.update-phase == 0 || root.update-phase == 2 || (root.update-phase == 8 && !root.update-has-release): Button {
+                            text: SettingsStrings.update-check;
+                            enabled: root.updates-configured;
+                            clicked => { root.update-action(1); }
+                        }
+                        if root.update-phase == 3 || (root.update-phase == 8 && root.update-has-release): Button {
+                            text: SettingsStrings.update-download;
+                            primary: true;
+                            clicked => { root.update-action(2); }
+                        }
+                        if root.update-phase == 5: Button {
+                            text: SettingsStrings.update-resume;
+                            primary: true;
+                            clicked => { root.update-action(2); }
+                        }
+                        if root.update-phase == 4: Button {
+                            text: SettingsStrings.update-cancel;
+                            enabled: !root.update-cancelling;
+                            clicked => { root.update-action(3); }
+                        }
+                        if root.update-phase == 6: Button {
+                            text: SettingsStrings.update-install;
+                            primary: true;
+                            clicked => { root.update-action(4); }
+                        }
+                        if root.update-phase == 5 || root.update-phase == 6: Button {
+                            text: SettingsStrings.update-discard;
+                            clicked => { root.update-action(6); }
+                        }
+                        if root.update-phase == 3 || root.update-phase == 5 || root.update-phase == 6 || (root.update-phase == 8 && root.update-has-release): Button {
+                            text: SettingsStrings.update-skip;
+                            clicked => { root.update-action(5); }
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: SettingsStrings.tab-diagnostics;
+                Rectangle {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        Hint { text: SettingsStrings.diag-hint; }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: SettingsStrings.diag-refresh;
+                                enabled: !root.diag-busy;
+                                clicked => { root.diagnostics-action(1); }
+                            }
+                        }
+                        ListView {
+                            vertical-stretch: 1;
+                            min-height: 120px;
+                            for row in root.diag-rows: Rectangle {
+                                height: row.kind == 0 ? 30px : row.kind == 1 ? 22px : t.preferred-height + 2px;
+                                t := Text {
+                                    x: row.kind == 2 || row.kind == 3 ? 14px : 0px;
+                                    width: parent.width - self.x;
+                                    y: row.kind == 0 ? 8px : 0px;
+                                    text: row.text;
+                                    wrap: word-wrap;
+                                    font-size: row.kind == 0 ? 14px : 12px;
+                                    font-weight: row.kind == 0 || row.kind == 1 ? 600 : 400;
+                                    color: row.kind == 3 ? Tokens.danger : row.kind == 2 ? Tokens.text-secondary : Tokens.text-primary;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            FieldLabel { text: SettingsStrings.diag-format; }
+                            ComboBox {
+                                model: ["TXT", "JSON"];
+                                current-index <=> root.diag-format;
+                                width: 100px;
+                            }
+                        }
+                        CheckBox {
+                            text: SettingsStrings.diag-hide;
+                            checked <=> root.diag-hide;
+                        }
+                        if !root.diag-hide: Text {
+                            text: SettingsStrings.diag-hide-off;
+                            font-size: 12px;
+                            color: Tokens.warn;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: SettingsStrings.diag-export;
+                                primary: true;
+                                clicked => { root.diagnostics-action(2); }
+                            }
+                        }
+                        if root.diag-status != "": Hint { text: root.diag-status; }
+                    }
+                    // Открытие вкладки обновляет сведения.
+                    if root.current-tab == 5: Rectangle {
+                        width: 0px;
+                        height: 0px;
+                        init => { root.diagnostics-action(1); }
+                    }
+                }
+            }
+
+            Tab {
+                title: SettingsStrings.tab-about;
+                VerticalLayout {
+                    alignment: start;
+                    padding: 16px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        Rectangle {
+                            width: 56px;
+                            height: 56px;
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: @image-url("../../../assets/icon.png");
+                            }
+                            TouchArea {
+                                clicked => {
+                                    root.egg-clicks += 1;
+                                    if (root.egg-clicks >= 5) {
+                                        root.egg-clicks = 0;
+                                        root.egg-visible = true;
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: SettingsStrings.about-name;
+                                font-size: 16px;
+                                font-weight: 600;
+                                color: Tokens.text-primary;
+                            }
+                            Hint { text: SettingsStrings.about-version; }
+                        }
+                    }
+                    Hint { text: SettingsStrings.about-license; }
+                    Hint { text: SettingsStrings.about-data; }
+                    Text {
+                        text: root.data-path;
+                        font-size: 12px;
+                        color: Tokens.text-primary;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        Button {
+                            text: SettingsStrings.open-data;
+                            clicked => {
+                                root.open-data-clicked();
+                            }
+                        }
+                        Button {
+                            text: SettingsStrings.legal-open;
+                            clicked => {
+                                root.legal-clicked();
+                            }
+                        }
+                    }
+                    if root.legal-accepted-text != "": Hint { text: root.legal-accepted-text; }
+                }
+            }
+        }
+    }
+
+    // Лис-хранитель заряда (оригинальный рисунок, assets/fox.svg).
+    if root.egg-visible: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: Tokens.scrim;
+
+        TouchArea {
+            clicked => {
+                root.egg-visible = false;
+            }
+        }
+
+        Rectangle {
+            width: min(root.width - 40px, 320px);
+            height: egg-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: #fff8f0;
+            border-radius: 12px;
+
+            egg-layout := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                alignment: center;
+                Rectangle {
+                    height: 150px;
+                    Image {
+                        source: @image-url("../../../assets/fox.svg");
+                        width: 160px;
+                        height: 140px;
+                        x: (parent.width - self.width) / 2;
+                        // Лис слегка покачивается.
+                        y: 5px + 4px * sin(animation-tick() / 1s * 180deg);
+                    }
+                }
+                Text {
+                    text: SettingsStrings.egg;
+                    font-size: 13px;
+                    color: #3a2a22;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// Пользовательское соглашение: при первом запуске (две кнопки) и для чтения
+// из «О программе» (одна кнопка «Закрыть»).
+export component AgreementWindow inherits Window {
+    in property <string> heading;
+    in property <string> body;
+    in property <string> note;
+    in property <string> accept-text;
+    in property <string> decline-text;
+    in property <string> close-text;
+    // true — только чтение: кнопка «Закрыть» вместо «Принимаю / Не принимаю».
+    in property <bool> read-only;
+
+    callback accepted();
+    callback declined();
+    callback closed();
+
+    title: root.heading;
+    icon: @image-url("../../../assets/icon.png");
+    preferred-width: 560px;
+    preferred-height: 600px;
+    min-width: 420px;
+    min-height: 420px;
+    background: Tokens.window-bg;
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 12px;
+                background: Tokens.card-bg;
+                border-width: 1px;
+                border-color: Tokens.card-border;
+                Image {
+                    source: @image-url("../../../assets/icon.png");
+                    width: 30px;
+                    height: 30px;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: root.heading;
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: Tokens.text-primary;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: Tokens.card-bg;
+            border-radius: Tokens.radius-card;
+            border-width: 1px;
+            border-color: Tokens.card-border;
+            clip: true;
+
+            ScrollView {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: body-text.preferred-height + 32px;
+                body-text := Text {
+                    x: 16px;
+                    y: 16px;
+                    width: root.width - 48px - 32px - 16px;
+                    text: root.body;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    color: Tokens.text-primary;
+                }
+            }
+        }
+
+        if !root.read-only: Text {
+            text: root.note;
+            font-size: 12px;
+            color: Tokens.text-secondary;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            if !root.read-only: Button {
+                text: root.decline-text;
+                clicked => {
+                    root.declined();
+                }
+            }
+            if !root.read-only: Button {
+                text: root.accept-text;
+                primary: true;
+                clicked => {
+                    root.accepted();
+                }
+            }
+            if root.read-only: Button {
+                text: root.close-text;
+                primary: true;
+                clicked => {
+                    root.closed();
+                }
+            }
+        }
+    }
+}

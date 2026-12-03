@@ -1,0 +1,12 @@
+[package]
+name = "wdbm-config"
+description = "Хранение настроек WDBM в JSON: проверка целостности, резервные копии, атомарная запись, миграции"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wdbm-core = { workspace = true, features = ["serde"] }
+serde = { workspace = true }
+serde_json = { workspace = true }

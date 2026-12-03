@@ -1,0 +1,121 @@
+# Автоматическая сборка на серверах GitHub (Windows).
+#
+# При каждом push собирает и тестирует проект, затем выкладывает установщик
+# и портативный EXE в раздел Actions → нужный запуск → Artifacts.
+# При push тега вида v0.1.0 дополнительно создаёт релиз в разделе Releases.
+#
+# Обновления (необязательно, настраивается один раз — см. README,
+# «Настройка обновлений»):
+#   переменная репозитория WDBM_UPDATE_PUBLIC_KEY — публичный ключ Ed25519,
+#     вшивается в EXE;
+#   секрет WDBM_UPDATE_SIGNING_KEY — приватный ключ, которым подписывается
+#     манифест wdbm-update.txt в релизе.
+# Без них программа собирается как обычно, а проверка обновлений в ней
+# отключена (так и написано в настройках).
+
+name: build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      # Адрес манифеста последнего релиза этого репозитория.
+      WDBM_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/wdbm-update.txt
+      WDBM_UPDATE_PUBLIC_KEY: ${{ vars.WDBM_UPDATE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formatting
+        run: cargo fmt --all -- --check
+        continue-on-error: true
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+        continue-on-error: true
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Test, build EXE and installer
+        shell: pwsh
+        run: ./scripts/build.ps1
+
+      # Приватный ключ доступен только шагу подписи; сборка зависимостей
+      # выполняется без него.
+      - name: Check signing key
+        id: keys
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.WDBM_UPDATE_SIGNING_KEY }}
+        run: |
+          $has = [bool]$env:KEY -and [bool]$env:WDBM_UPDATE_PUBLIC_KEY
+          "has_key=$($has.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          if (-not $has) { Write-Warning "Ключи обновлений не заданы — манифест wdbm-update.txt не создаётся" }
+
+      - name: Build signing tool
+        if: steps.keys.outputs.has_key == 'true'
+        run: cargo build --release -p wdbm-sign
+
+      - name: Sign update manifest
+        if: steps.keys.outputs.has_key == 'true'
+        shell: pwsh
+        env:
+          WDBM_UPDATE_SIGNING_KEY: ${{ secrets.WDBM_UPDATE_SIGNING_KEY }}
+        run: |
+          $meta = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($meta.packages | Where-Object { $_.name -eq 'wdbm-app' }).version
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -ne "v$version") { throw "Тег $tag не совпадает с версией $version в Cargo.toml" }
+          $name = "WirelessDeviceBatteryMonitor-$version-x64-portable.exe"
+          $notes = git tag -l --format='%(contents:subject)' $tag
+          ./target/release/wdbm-sign.exe sign `
+            --exe "dist/$name" `
+            --version $version `
+            --url "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$name" `
+            --published (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd') `
+            --notes "$notes" `
+            --out dist/wdbm-update.txt
+          if ($LASTEXITCODE -ne 0) { throw "Подпись манифеста не удалась" }
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: WDBM-windows-x64
+          path: dist/*
+          if-no-files-found: error
+
+      # Cargo.lock создаётся при первой сборке — его стоит добавить в репозиторий.
+      - name: Upload Cargo.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cargo.lock
+          path: Cargo.lock
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

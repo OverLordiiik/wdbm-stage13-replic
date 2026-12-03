@@ -1,0 +1,15 @@
+[package]
+name = "wdbm-core"
+description = "Платформонезависимое ядро WDBM: модель устройств, мониторинг, уведомления, настройки, локализация, журнал"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Включает Serialize/Deserialize для моделей настроек (нужен wdbm-config).
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }

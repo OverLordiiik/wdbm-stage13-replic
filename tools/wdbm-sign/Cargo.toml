@@ -1,0 +1,13 @@
+[package]
+name = "wdbm-sign"
+description = "Создание ключей и подпись манифеста обновления WDBM (для разработчика, в программу не входит)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+wdbm-updater = { workspace = true }
+ed25519-dalek = "2"
+getrandom = "0.2"

@@ -1,0 +1,10 @@
+[package]
+name = "wdbm-protocols"
+description = "Адаптеры протоколов производителей беспроводной периферии (2.4 ГГц) для WDBM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wdbm-core = { workspace = true }
